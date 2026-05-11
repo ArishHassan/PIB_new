@@ -1,14 +1,42 @@
 import os
 import time
 import shutil
-from ingest import build_documents, get_or_create_collection
+from ingest import build_documents
+from fastmemory_client import FASTMEMORY_DOWN_MESSAGE, ingest as fastmemory_ingest
 
 PENDING_DIR = "pdfs/pending"
 DONE_DIR = "pdfs/done"
 
+
+def metadata_from_item(item, source_name):
+    return {
+        "source_file": source_name,
+        "operation_date": item.get("operation_date"),
+        "circular_date": item.get("circular_date"),
+        "publication_date": item.get("publication_date") or item.get("published_date"),
+        "operation_type": item.get("operation_type"),
+        "direction": item.get("direction"),
+        "amount_crore": item.get("amount_crore"),
+        "title": item.get("title"),
+        "detail_url": item.get("detail_url"),
+    }
+
+
+def ingest_chunks(texts, metadatas):
+    for text, metadata in zip(texts, metadatas):
+        while True:
+            try:
+                fastmemory_ingest(text, metadata)
+                break
+            except RuntimeError as e:
+                if str(e) != FASTMEMORY_DOWN_MESSAGE:
+                    raise
+                print(f"[Worker] {e}")
+                print("[Worker] Sleeping for 30 seconds before retrying...")
+                time.sleep(30)
+
 def process_pending_pdfs():
     print(f"[*] Starting ingest worker. Watching '{PENDING_DIR}/' for new PDFs...")
-    collection = get_or_create_collection()
     
     while True:
         try:
@@ -45,21 +73,21 @@ def process_pending_pdfs():
                                 name_to_use = current_name if current_name and current_name.strip() else last_name
                                 print(f"[Worker] Fetching JSON item: {name_to_use or path}")
                                 
-                                texts, metadatas, ids = build_documents(path, name=name_to_use)
+                                base_metadata = metadata_from_item(item, name_to_use or path)
+                                texts, metadatas = build_documents(path, name=name_to_use, base_metadata=base_metadata)
                                 if texts:
-                                    collection.upsert(documents=texts, metadatas=metadatas, ids=ids)
+                                    ingest_chunks(texts, metadatas)
                                     print(f"[Worker] Successfully ingested {name_to_use or path}")
                                 else:
                                     print(f"[Worker] No text found for {name_to_use or path}")
                     else:
-                        texts, metadatas, ids = build_documents(file_path)
+                        texts, metadatas = build_documents(
+                            file_path,
+                            base_metadata={"source_file": file_name},
+                        )
                         if texts:
-                            print(f"[Worker] Upserting {len(texts)} chunks...")
-                            collection.upsert(
-                                documents=texts,
-                                metadatas=metadatas,
-                                ids=ids
-                            )
+                            print(f"[Worker] Ingesting {len(texts)} chunks into FastMemory...")
+                            ingest_chunks(texts, metadatas)
                             print(f"[Worker] Successfully ingested {file_name}")
                         else:
                             print(f"[Worker] No text found in {file_name}")
@@ -69,10 +97,16 @@ def process_pending_pdfs():
                     shutil.move(file_path, done_path)
                     print(f"[Worker] Moved {file_name} to {DONE_DIR}/")
                     
+                except RuntimeError as e:
+                    print(f"[Worker] Error processing {file_name}: {e}")
+                    if str(e) == FASTMEMORY_DOWN_MESSAGE:
+                        print("[Worker] Sleeping for 30 seconds before retrying...")
+                        time.sleep(30)
+                    else:
+                        print("[Worker] Non-connection error; leaving file in pending for inspection.")
                 except Exception as e:
                     print(f"[Worker] Error processing {file_name}: {e}")
-                    print(f"[Worker] Sleeping for 30 seconds before retrying...")
-                    time.sleep(30)
+                    print("[Worker] Non-connection error; leaving file in pending for inspection.")
                     
             time.sleep(5)
             

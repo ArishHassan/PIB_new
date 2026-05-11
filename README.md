@@ -1,11 +1,10 @@
 # RBI Document RAG Pipeline
 
-A lightweight, local Retrieval-Augmented Generation (RAG) pipeline built to index and query Reserve Bank of India (RBI) documents. This project uses Google Gemini for embeddings, Groq for chat generation, and a local ChromaDB instance for retrieval.
+A lightweight, local Retrieval-Augmented Generation (RAG) pipeline built to index and query Reserve Bank of India (RBI) documents. This project uses FastMemory for topology-graph retrieval and Groq for chat generation.
 
 ## Architecture
 
-- **Embeddings:** Google Generative AI (`models/gemini-embedding-001`). The ingest script includes built-in exponential backoff to handle Google's free-tier rate limits gracefully.
-- **Vector Store:** ChromaDB (running completely locally).
+- **Memory/Retrieval:** FastMemory topology graph server (`http://localhost:8765` by default).
 - **LLM:** Groq (`llama-3.1-8b-instant`) for chat generation.
 - **Ingestion Engine:** Python's `pypdf` reading URLs directly into memory.
 
@@ -25,9 +24,28 @@ A lightweight, local Retrieval-Augmented Generation (RAG) pipeline built to inde
 3. **Set up your API Keys:**
    Create a `.env` file in the root directory of the project and add your API keys:
    ```env
-   GEMINI_API_KEY="your-gemini-key-here"
    GROQ_API_KEY="your-groq-key-here"
+   FASTMEMORY_HOST=http://localhost:8765
    ```
+
+## FastMemory Setup
+
+1. **Prerequisites:** Install the Rust toolchain from [rustup.rs](https://rustup.rs).
+
+2. **Clone and build FastMemory:**
+   ```bash
+   git clone https://github.com/FastBuilderAI/memory
+   cd memory
+   cargo build --release
+   ```
+
+3. **Server binary location:**
+   ```bash
+   ./memory/target/release/fastmemory
+   ```
+
+4. **Automatic startup:**
+   `run.sh` starts the FastMemory server automatically, so no manual start is needed during normal use.
 
 ## Usage
 
@@ -35,11 +53,10 @@ A lightweight, local Retrieval-Augmented Generation (RAG) pipeline built to inde
 
 The pipeline is designed to read remote PDF URLs directly from a JSON file. The JSON structure should follow `{"selection1": [{"name": "Doc Title", "url": "https://..."}]}`.
 
-To ingest documents into the local Chroma database:
+To ingest documents into FastMemory:
 ```bash
 python3 rag.py ingest path/to/your/run_results.json
 ```
-*(Optional: Use the `--reset` flag to wipe the existing database before ingesting)*
 
 ### 2. Querying
 

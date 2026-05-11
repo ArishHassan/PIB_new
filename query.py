@@ -1,117 +1,24 @@
 import os
 from dotenv import load_dotenv
 load_dotenv()
-from typing import List, Dict
-import chromadb
-from google import genai
-from google.genai import types
+from typing import Dict, List
+from fastmemory_client import query as fastmemory_query
 from groq import Groq
 
 # ── Constants ──
-CHROMA_PATH = "./chroma_db"
-COLLECTION_NAME = "pdf_rag"
-GEMINI_EMBED_MODEL = "gemini-embedding-2"
 GROQ_CHAT_MODEL = "llama-3.1-8b-instant"
-
-class CustomGeminiEmbeddingFunction(chromadb.EmbeddingFunction):
-    def __init__(self, api_key: str, model_name: str):
-        self.client = genai.Client(api_key=api_key)
-        self.model_name = model_name
-
-    def __call__(self, input: List[str]) -> List[List[float]]:
-        import time
-        max_retries = 6
-        all_embeddings = []
-        batch_size = 90
-        
-        for i in range(0, len(input), batch_size):
-            batch = input[i:i+batch_size]
-            batch_embeddings = None
-            
-            for attempt in range(max_retries):
-                try:
-                    result = self.client.models.embed_content(
-                        model=self.model_name,
-                        contents=batch,
-                        config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT")
-                    )
-                    batch_embeddings = [e.values for e in result.embeddings]
-                    break
-                except Exception as e:
-                    if "429" in str(e) or "Quota" in str(e):
-                        if attempt == max_retries - 1:
-                            raise e
-                        sleep_time = 30 * (2 ** attempt)
-                        print(f"\n[Rate Limit Hit] Attempt {attempt+1}/{max_retries}. Sleeping for {sleep_time} seconds...")
-                        time.sleep(sleep_time)
-                    else:
-                        raise e
-            
-            # Sleep between successful batches to avoid hitting 15 RPM free tier limit
-            time.sleep(4)
-            if batch_embeddings:
-                all_embeddings.extend(batch_embeddings)
-                
-        return all_embeddings
-
-    def name(self) -> str:
-        return "custom_gemini"
 TOP_K = 5
-MAX_CONTEXT_CHARS = 12_000
 
 # ── Retrieval ──
 
-def get_collection():
-    """Get the existing ChromaDB collection."""
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
-    embedding_fn = CustomGeminiEmbeddingFunction(
-        api_key=os.environ.get("GEMINI_API_KEY"),
-        model_name=GEMINI_EMBED_MODEL
-    )
-    return client.get_collection(
-        name=COLLECTION_NAME,
-        embedding_function=embedding_fn
-    )
+def retrieve(query: str, top_k: int = TOP_K, sources: List[str] = None) -> List[str]:
+    """Retrieve top-k chunks from FastMemory for the given query."""
+    return fastmemory_query(query, top_k=top_k)
 
-def retrieve(collection, query: str, top_k: int = TOP_K, sources: List[str] = None) -> List[Dict]:
-    """Retrieve top-k chunks from ChromaDB for the given query."""
-    query_args = {
-        "query_texts": [query],
-        "n_results": top_k,
-    }
 
-    if sources:
-        query_args["where"] = (
-            {"source": sources[0]}
-            if len(sources) == 1
-            else {"source": {"$in": sources}}
-        )
-
-    results = collection.query(**query_args)
-    
-    chunks = []
-    if results['documents'] and results['documents'][0]:
-        for doc, meta in zip(results['documents'][0], results['metadatas'][0]):
-            chunks.append({
-                "text": doc,
-                "source": meta["source"],
-                "page": meta["page"]
-            })
-    return chunks
-
-def build_context(chunks: List[Dict]) -> str:
-    """Build a formatted context string for the LLM prompt."""
-    context_parts = []
-    current_length = 0
-    
-    for c in chunks:
-        part = f"[Source: {c['source']}, Page: {c['page']}]\n{c['text']}\n"
-        if current_length + len(part) > MAX_CONTEXT_CHARS:
-            break
-        context_parts.append(part)
-        current_length += len(part)
-        
-    return "\n".join(context_parts)
+def build_context(retrieved_chunks: List[str]) -> str:
+    """Build the context string for the LLM prompt."""
+    return "\n\n".join(retrieved_chunks)
 
 # ── LLM Answering ──
 
@@ -245,12 +152,6 @@ if __name__ == "__main__":
     parser.add_argument("--top-k", type=int, default=TOP_K, help="Number of chunks")
     args = parser.parse_args()
     
-    try:
-        collection = get_collection()
-    except Exception as e:
-        print("Error: Could not load collection. Have you ingested any documents yet?")
-        sys.exit(1)
-        
     if args.interactive:
         print("Entering interactive mode. Type 'exit' or 'quit' to stop.")
         history = []
@@ -262,7 +163,7 @@ if __name__ == "__main__":
                 if not user_query.strip():
                     continue
                     
-                chunks = retrieve(collection, user_query, top_k=args.top_k)
+                chunks = retrieve(user_query, top_k=args.top_k)
                 context = build_context(chunks)
                 answer = ask_groq(user_query, context, history=history)
                 print(f"\nAnswer: {answer}")
@@ -276,7 +177,7 @@ if __name__ == "__main__":
             print("Usage: python query.py <query> OR python query.py --interactive")
             sys.exit(1)
             
-        chunks = retrieve(collection, args.query, top_k=args.top_k)
+        chunks = retrieve(args.query, top_k=args.top_k)
         context = build_context(chunks)
         answer = ask_groq(args.query, context)
         print(f"\nAnswer:\n{answer}")

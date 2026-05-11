@@ -1,10 +1,4 @@
-import os
-from dotenv import load_dotenv
-load_dotenv()
-from google import genai
+from fastmemory_client import ingest, query
 
-client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
-for m in client.models.list():
-    if 'embedContent' in m.supported_actions:
-        print(m.name)
+print("FastMemory client import OK")

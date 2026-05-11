@@ -1,15 +1,22 @@
-from fastapi import FastAPI, UploadFile, File, Request
+from fastapi import FastAPI, UploadFile, File, Request, Query
 from pydantic import BaseModel
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import os
 import shutil
-from typing import List
+from typing import List, Optional
 import json
 import time
 import uuid
-from query import get_collection, retrieve, build_context, ask_groq
-from rbi_press import fetch_latest_press_releases
+from query import retrieve, build_context, ask_groq
+from rbi_press import (
+    fetch_latest_press_releases,
+    get_press_release_alert_status,
+    get_press_release_watcher_status,
+    set_press_release_alert_keywords,
+    start_press_release_watcher,
+    stop_press_release_watcher,
+)
 
 app = FastAPI(title="RBI RAG Pipeline API")
 
@@ -19,6 +26,17 @@ os.makedirs("pdfs/pending", exist_ok=True)
 
 # Mount static files for frontend
 app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+@app.on_event("startup")
+def startup_event():
+    start_press_release_watcher()
+
+
+@app.on_event("shutdown")
+def shutdown_event():
+    stop_press_release_watcher()
+
 
 @app.get("/")
 def read_root():
@@ -36,8 +54,7 @@ async def chat_endpoint(request: Request):
         return JSONResponse(status_code=400, content={"error": "Query is required"})
         
     try:
-        collection = get_collection()
-        chunks = retrieve(collection, query, sources=sources)
+        chunks = retrieve(query, sources=sources)
         context = build_context(chunks)
         answer = ask_groq(query, context, history=history)
         
@@ -76,16 +93,48 @@ async def upload_url(req: URLRequest):
 
 
 @app.get("/api/rbi-press-releases")
-async def rbi_press_releases(search: str = "", limit: int = 50):
+async def rbi_press_releases(
+    search: str = "",
+    limit: Optional[int] = 50,
+    published_date: str = Query("", alias="date"),
+    refresh: bool = False,
+):
     try:
-        releases = fetch_latest_press_releases(search=search, limit=limit)
+        releases = fetch_latest_press_releases(
+            search=search,
+            limit=None if published_date else limit,
+            published_date=published_date,
+            refresh=refresh,
+        )
         return {"releases": releases}
     except Exception as e:
         return JSONResponse(status_code=502, content={"error": str(e)})
 
 
+@app.get("/api/rbi-press-releases/status")
+async def rbi_press_release_status():
+    return get_press_release_watcher_status()
+
+
 class RBIReleaseSelection(BaseModel):
     releases: List[dict]
+
+
+class RBIKeywordAlerts(BaseModel):
+    keywords: List[str]
+
+
+@app.get("/api/rbi-press-releases/alerts")
+async def rbi_press_release_alerts():
+    return get_press_release_alert_status()
+
+
+@app.post("/api/rbi-press-releases/alerts")
+async def update_rbi_press_release_alerts(req: RBIKeywordAlerts):
+    try:
+        return set_press_release_alert_keywords(req.keywords)
+    except Exception as e:
+        return JSONResponse(status_code=502, content={"error": str(e)})
 
 
 @app.post("/api/rbi-press-releases/queue")

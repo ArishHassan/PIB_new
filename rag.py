@@ -3,14 +3,24 @@ import sys
 import glob
 import os
 import json
-from ingest import build_documents, get_or_create_collection
-from query import get_collection, retrieve, build_context, ask_groq, TOP_K
-
-# ── Constants ──
-CHROMA_PATH = "./chroma_db"
-COLLECTION_NAME = "pdf_rag"
+from fastmemory_client import ingest as fastmemory_ingest
+from ingest import build_documents
+from query import retrieve, build_context, ask_groq, TOP_K
 
 # ── CLI Commands ──
+
+def metadata_from_item(item, source_name):
+    return {
+        "source_file": source_name,
+        "operation_date": item.get("operation_date"),
+        "circular_date": item.get("circular_date"),
+        "publication_date": item.get("publication_date") or item.get("published_date"),
+        "operation_type": item.get("operation_type"),
+        "direction": item.get("direction"),
+        "amount_crore": item.get("amount_crore"),
+        "title": item.get("title"),
+        "detail_url": item.get("detail_url"),
+    }
 
 def cmd_ingest(args):
     """Handle the ingest subcommand."""
@@ -40,46 +50,49 @@ def cmd_ingest(args):
                     continue
                     
                 name_to_use = current_name if current_name and current_name.strip() else last_name
-                items_to_process.append({"path": path, "name": name_to_use})
+                items_to_process.append({
+                    "path": path,
+                    "name": name_to_use,
+                    "metadata": metadata_from_item(item, name_to_use or path),
+                })
     elif os.path.isdir(args.path):
         files = glob.glob(os.path.join(args.path, "*.pdf"))
-        items_to_process = [{"path": f, "name": None} for f in files]
+        items_to_process = [
+            {"path": f, "name": None, "metadata": {"source_file": os.path.basename(f)}}
+            for f in files
+        ]
     else:
-        items_to_process = [{"path": args.path, "name": args.name}]
+        items_to_process = [{
+            "path": args.path,
+            "name": args.name,
+            "metadata": {"source_file": args.name or args.path},
+        }]
         
     if not items_to_process:
         print(f"No PDF files or valid URLs found at {args.path}")
         return
         
-    collection = get_or_create_collection(reset=args.reset)
-    
     total_chunks = 0
     for item in items_to_process:
         path = item["path"]
         name = item["name"]
         print(f"Ingesting {name or path}...")
         try:
-            texts, metadatas, ids = build_documents(path, name=name)
-            if texts:
-                collection.upsert(
-                    documents=texts,
-                    metadatas=metadatas,
-                    ids=ids
-                )
-                total_chunks += len(texts)
+            texts, metadatas = build_documents(
+                path,
+                name=name,
+                base_metadata=item.get("metadata"),
+            )
+            for text, metadata in zip(texts, metadatas):
+                fastmemory_ingest(text, metadata)
+            total_chunks += len(texts)
         except Exception as e:
             print(f"Error processing {path}: {e}")
             
-    print(f"Ingestion complete! Upserted {total_chunks} total chunks.")
+    print(f"Ingestion complete! Ingested {total_chunks} total chunks into FastMemory.")
 
 def cmd_query(args):
     """Handle the query subcommand."""
-    try:
-        collection = get_collection()
-    except Exception as e:
-        print("Error: Could not load collection. Have you ingested any documents yet?")
-        sys.exit(1)
-        
     if args.interactive:
         print("Entering interactive mode. Type 'exit' or 'quit' to stop.")
         history = []
@@ -91,11 +104,11 @@ def cmd_query(args):
                 if not user_query.strip():
                     continue
                     
-                chunks = retrieve(collection, user_query, top_k=args.top_k)
+                chunks = retrieve(user_query, top_k=args.top_k)
                 if args.verbose:
                     print(f"\n[Verbose] Retrieved {len(chunks)} chunks:")
-                    for i, c in enumerate(chunks):
-                        print(f"  {i+1}. {c['source']} page {c['page']}")
+                    for i, chunk in enumerate(chunks):
+                        print(f"  {i+1}. {chunk[:120]}")
                         
                 context = build_context(chunks)
                 answer = ask_groq(user_query, context, history=history)
@@ -110,11 +123,11 @@ def cmd_query(args):
             print("Error: query string is required in non-interactive mode.")
             sys.exit(1)
             
-        chunks = retrieve(collection, args.query, top_k=args.top_k)
+        chunks = retrieve(args.query, top_k=args.top_k)
         if args.verbose:
             print(f"\n[Verbose] Retrieved {len(chunks)} chunks:")
-            for i, c in enumerate(chunks):
-                print(f"  {i+1}. {c['source']} page {c['page']}")
+            for i, chunk in enumerate(chunks):
+                print(f"  {i+1}. {chunk[:120]}")
                 
         context = build_context(chunks)
         answer = ask_groq(args.query, context)
@@ -122,12 +135,7 @@ def cmd_query(args):
 
 def cmd_status(args):
     """Handle the status subcommand."""
-    try:
-        collection = get_collection()
-        count = collection.count()
-        print(f"Collection '{COLLECTION_NAME}' contains {count} chunks.")
-    except Exception as e:
-        print("Collection does not exist or could not be loaded.")
+    print("FastMemory status/count is managed by the FastMemory server.")
 
 # ── Main ──
 
@@ -139,7 +147,7 @@ def main():
     parser_ingest = subparsers.add_parser("ingest", help="Ingest PDF files")
     parser_ingest.add_argument("path", help="Path to a PDF file, directory, JSON file, or URL")
     parser_ingest.add_argument("--name", help="Optional name to use when ingesting a single URL")
-    parser_ingest.add_argument("--reset", action="store_true", help="Reset the ChromaDB collection before ingesting")
+    parser_ingest.add_argument("--reset", action="store_true", help="Accepted for compatibility; FastMemory reset is not handled here")
     
     # Query parser
     parser_query = subparsers.add_parser("query", help="Query the ingested documents")

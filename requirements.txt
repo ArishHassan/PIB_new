@@ -1,6 +1,7 @@
 groq
-google-genai
-chromadb
+# removed - replaced by FastMemory topology server
+# google-genai
+# chromadb
 pypdf
 tqdm
 requests

@@ -1,63 +1,13 @@
 import os
 from dotenv import load_dotenv
 load_dotenv()
-import hashlib
-from typing import List, Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from pypdf import PdfReader
-import chromadb
-from google import genai
-from google.genai import types
+from fastmemory_client import REQUIRED_METADATA_KEYS, ingest as fastmemory_ingest
 
 # ── Constants ──
-CHROMA_PATH = "./chroma_db"
-COLLECTION_NAME = "pdf_rag"
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 150
-GEMINI_EMBED_MODEL = "gemini-embedding-2"
-
-class CustomGeminiEmbeddingFunction(chromadb.EmbeddingFunction):
-    def __init__(self, api_key: str, model_name: str):
-        self.client = genai.Client(api_key=api_key)
-        self.model_name = model_name
-
-    def __call__(self, input: List[str]) -> List[List[float]]:
-        import time
-        max_retries = 6
-        all_embeddings = []
-        batch_size = 90
-        
-        for i in range(0, len(input), batch_size):
-            batch = input[i:i+batch_size]
-            batch_embeddings = None
-            
-            for attempt in range(max_retries):
-                try:
-                    result = self.client.models.embed_content(
-                        model=self.model_name,
-                        contents=batch,
-                        config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT")
-                    )
-                    batch_embeddings = [e.values for e in result.embeddings]
-                    break
-                except Exception as e:
-                    if "429" in str(e) or "Quota" in str(e):
-                        if attempt == max_retries - 1:
-                            raise e
-                        sleep_time = 30 * (2 ** attempt)
-                        print(f"\n[Rate Limit Hit] Attempt {attempt+1}/{max_retries}. Sleeping for {sleep_time} seconds...")
-                        time.sleep(sleep_time)
-                    else:
-                        raise e
-            
-            # Sleep between successful batches to avoid hitting 15 RPM free tier limit
-            time.sleep(4)
-            if batch_embeddings:
-                all_embeddings.extend(batch_embeddings)
-                
-        return all_embeddings
-
-    def name(self) -> str:
-        return "custom_gemini"
 
 # ── Extraction & Chunking ──
 
@@ -94,14 +44,44 @@ def chunk_text(text: str) -> List[str]:
 
 # ── Document Prep ──
 
-def build_documents(pdf_path: str, name: str = None) -> Tuple[List[str], List[Dict[str, str]], List[str]]:
-    """Build lists of texts, metadatas, and ids for ChromaDB upsertion."""
+def normalize_metadata(
+    source_file: str,
+    page: Optional[int] = None,
+    chunk_index: Optional[int] = None,
+    base_metadata: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build metadata expected by FastMemory, preserving unknown fields as None."""
+    metadata = dict(base_metadata or {})
+    metadata["source_file"] = metadata.get("source_file") or source_file
+    metadata["source"] = metadata.get("source") or source_file
+
+    if page is not None:
+        metadata["page"] = page
+    if chunk_index is not None:
+        metadata["chunk_index"] = chunk_index
+
+    for key in REQUIRED_METADATA_KEYS:
+        if metadata.get(key) == "":
+            metadata[key] = None
+        else:
+            metadata.setdefault(key, None)
+
+    return metadata
+
+
+def build_documents(
+    pdf_path: str,
+    name: str = None,
+    base_metadata: Optional[Dict[str, Any]] = None,
+) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """Build text chunks and FastMemory metadata from a PDF file or URL."""
     pages = extract_pages(pdf_path)
     texts = []
     metadatas = []
-    ids = []
-    
-    source_name = name if name else os.path.basename(pdf_path)
+
+    source_name = name if name else os.path.basename(pdf_path.split("?", 1)[0])
+    if not source_name:
+        source_name = pdf_path
     
     doc_header = ""
     if pages and len(pages) > 0:
@@ -110,42 +90,26 @@ def build_documents(pdf_path: str, name: str = None) -> Tuple[List[str], List[Di
     for p in pages:
         page_chunks = chunk_text(p["text"])
         for i, chunk in enumerate(page_chunks):
-            # Create a deterministic ID
-            chunk_hash = hashlib.md5(chunk.encode("utf-8")).hexdigest()
-            doc_id = f"{source_name}_p{p['page']}_{i}_{chunk_hash[:8]}"
-            
             enriched_chunk = f"[GLOBAL DOCUMENT CONTEXT (from page 1)]\n{doc_header}\n[END GLOBAL CONTEXT]\n\n[CHUNK CONTENT]\n{chunk}"
             texts.append(enriched_chunk)
-            metadatas.append({
-                "source": source_name,
-                "page": p["page"],
-            })
-            ids.append(doc_id)
-            
-    return texts, metadatas, ids
+            metadatas.append(
+                normalize_metadata(
+                    source_name,
+                    page=p["page"],
+                    chunk_index=i,
+                    base_metadata=base_metadata,
+                )
+            )
 
-# ── ChromaDB Setup ──
+    return texts, metadatas
 
-def get_or_create_collection(reset: bool = False):
-    """Get or create the ChromaDB collection with OpenAI embeddings."""
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
-    
-    if reset:
-        try:
-            client.delete_collection(COLLECTION_NAME)
-        except Exception:
-            pass
-            
-    embedding_fn = CustomGeminiEmbeddingFunction(
-        api_key=os.environ.get("GEMINI_API_KEY"),
-        model_name=GEMINI_EMBED_MODEL
-    )
-    
-    collection = client.get_or_create_collection(
-        name=COLLECTION_NAME,
-        embedding_function=embedding_fn
-    )
-    return collection
+
+def ingest_documents(pdf_path: str, name: str = None, base_metadata: Optional[Dict[str, Any]] = None) -> int:
+    """Ingest a PDF file or URL into FastMemory and return the chunk count."""
+    texts, metadatas = build_documents(pdf_path, name=name, base_metadata=base_metadata)
+    for text, metadata in zip(texts, metadatas):
+        fastmemory_ingest(text, metadata)
+    return len(texts)
 
 if __name__ == "__main__":
     import sys
@@ -154,14 +118,8 @@ if __name__ == "__main__":
         sys.exit(1)
         
     pdf_path = sys.argv[1]
-    texts, metadatas, ids = build_documents(pdf_path)
-    if texts:
-        collection = get_or_create_collection()
-        collection.upsert(
-            documents=texts,
-            metadatas=metadatas,
-            ids=ids
-        )
-        print(f"Ingested {len(texts)} chunks from {pdf_path}.")
+    chunk_count = ingest_documents(pdf_path)
+    if chunk_count:
+        print(f"Ingested {chunk_count} chunks from {pdf_path} into FastMemory.")
     else:
         print("No text found to ingest.")
