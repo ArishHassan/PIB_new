@@ -102,6 +102,24 @@ button:active:not(:disabled) {
     grid-template-columns: minmax(280px, 330px) minmax(420px, 1fr) minmax(300px, 370px);
 }
 
+.qa-layout {
+    min-height: 0;
+    display: grid;
+    grid-template-areas: "chat releases";
+    grid-template-columns: minmax(420px, 1fr) minmax(320px, 420px);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px;
+}
+
+.qa-layout > .chat-panel {
+    grid-area: chat;
+}
+
+.qa-layout > .latest-panel {
+    grid-area: releases;
+}
+
 .tools-panel,
 .chat-panel,
 .releases-panel {
@@ -532,6 +550,121 @@ textarea {
     color: var(--text);
 }
 
+.chat-panel.standalone {
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.standalone .chat-history {
+    min-height: 420px;
+}
+
+.latest-panel {
+    min-height: 0;
+    overflow: hidden;
+    background: var(--panel-bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+}
+
+.latest-release-list {
+    min-height: 0;
+    overflow-y: auto;
+    display: grid;
+    align-content: start;
+    gap: 8px;
+}
+
+.latest-panel .secondary-btn {
+    width: auto;
+    min-width: 86px;
+    white-space: nowrap;
+}
+
+.latest-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.primary-small {
+    min-height: 38px;
+    padding: 0 12px;
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.primary-small:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+}
+
+.ingest-status {
+    min-height: 20px;
+    margin: -4px 0 10px;
+    color: var(--muted);
+    font-size: 0.74rem;
+    line-height: 1.35;
+}
+
+.latest-release-item {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+    padding: 10px;
+    background: var(--panel-subtle);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--text);
+    text-decoration: none;
+}
+
+.latest-release-item:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.latest-release-title {
+    display: block;
+    color: var(--text);
+    font-size: 0.84rem;
+    font-weight: 700;
+    line-height: 1.35;
+    text-decoration: none;
+}
+
+.latest-release-title:hover {
+    color: var(--accent-hover);
+}
+
+.release-select {
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+    accent-color: var(--accent);
+}
+
+.latest-release-meta {
+    margin-top: 5px;
+    color: var(--muted);
+    font-size: 0.74rem;
+    line-height: 1.35;
+}
+
+a.source-pill {
+    display: block;
+    text-decoration: none;
+}
+
 @media (max-width: 1180px) {
     body {
         overflow: auto;
@@ -547,6 +680,14 @@ textarea {
             "tools releases"
             "chat chat";
         grid-template-columns: minmax(270px, 1fr) minmax(300px, 1fr);
+    }
+
+    .qa-layout {
+        grid-template-areas:
+            "chat"
+            "releases";
+        grid-template-columns: 1fr;
+        grid-template-rows: auto auto;
     }
 
     .releases-panel {

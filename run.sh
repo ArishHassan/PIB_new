@@ -4,13 +4,13 @@ mkdir -p pdfs/pending pdfs/done
 FASTMEMORY_BIN="$HOME/memory/target/release/fastmemory"
 FASTMEMORY_DATA="$PWD/.fastmemory_seed.md"
 FASTMEMORY_PID=""
-WORKER_PID=""
+QUEUE_PID=""
 
 cleanup() {
-    if [ -n "$WORKER_PID" ]; then
-        echo "Stopping ingest worker..."
-        kill "$WORKER_PID" 2>/dev/null
-        wait "$WORKER_PID" 2>/dev/null
+    if [ -n "$QUEUE_PID" ]; then
+        echo "Stopping BullMQ worker..."
+        kill "$QUEUE_PID" 2>/dev/null
+        wait "$QUEUE_PID" 2>/dev/null
     fi
 
     if [ -n "$FASTMEMORY_PID" ]; then
@@ -30,7 +30,7 @@ if [ ! -x "$FASTMEMORY_BIN" ]; then
 fi
 
 if [ ! -f "$FASTMEMORY_DATA" ]; then
-    printf "(Component RBI_RAG)\n\n(Function Server_Ready) (Data Local_Memory) (Access local) (Event startup)\n" > "$FASTMEMORY_DATA"
+    printf "(Component PIB_RAG)\n\n(Function Server_Ready) (Data Local_Memory) (Access local) (Event startup)\n" > "$FASTMEMORY_DATA"
 fi
 
 "$FASTMEMORY_BIN" serve --port 8765 "$FASTMEMORY_DATA" &
@@ -38,9 +38,13 @@ FASTMEMORY_PID=$!
 
 sleep 2
 
-echo "Starting background ingest worker..."
-PYTHONDONTWRITEBYTECODE=1 python3 ingest_worker.py &
-WORKER_PID=$!
+if command -v node >/dev/null 2>&1 && [ -d "node_modules" ]; then
+    echo "Starting BullMQ queue worker..."
+    PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" npm run worker &
+    QUEUE_PID=$!
+else
+    echo "Skipping BullMQ worker. Install Node dependencies with: npm install"
+fi
 
 echo "Starting FastAPI web server..."
-PYTHONDONTWRITEBYTECODE=1 python3 -m uvicorn app:app --host 0.0.0.0 --port 8000
+PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 python3 -m uvicorn rbi_rag.api.app:app --host 0.0.0.0 --port 8000

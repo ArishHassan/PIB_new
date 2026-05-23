@@ -1,0 +1,5 @@
+{
+  "enabled": true,
+  "pollIntervalSeconds": 30,
+  "runImmediatelyOnStart": true
+}

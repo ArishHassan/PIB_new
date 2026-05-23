@@ -1,11 +1,10 @@
 groq
-# removed - replaced by FastMemory topology server
-# google-genai
-# chromadb
 pypdf
-tqdm
 requests
 python-dotenv
 fastapi
 uvicorn
-python-multipart
+beautifulsoup4
+lxml
+feedparser
+redis

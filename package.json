@@ -1,0 +1,13 @@
+{
+  "name": "pib-rag-queue",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "worker": "node queue/worker.js"
+  },
+  "dependencies": {
+    "bullmq": "^5.64.1",
+    "ioredis": "^5.8.2"
+  }
+}

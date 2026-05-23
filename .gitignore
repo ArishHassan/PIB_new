@@ -1,9 +1,16 @@
 chroma_db/
 __pycache__/
+.pycache_check/
 *.pyc
 .DS_Store
 *.json
+!package.json
+!package-lock.json
+!scheduler.config.json
 .venv/
 .env
 key.env
 .fastmemory_seed.md
+data/
+pdfs/
+node_modules/
